@@ -1,0 +1,47 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: tmnpop-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: tmnpop
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backend/init.sql:/docker-entrypoint-initdb.d/init.sql
+
+  backend:
+    build: ./backend
+    container_name: tmnpop-backend
+    environment:
+      DATABASE_URL: "host=db user=postgres password=password dbname=tmnpop port=5432 sslmode=disable TimeZone=Asia/Jakarta"
+      PORT: 8080
+    ports:
+      - "8080:8080"
+    depends_on:
+      - db
+    volumes:
+      - ./backend/uploads:/app/uploads
+
+  frontend-dashboard:
+    image: nginx:alpine
+    container_name: tmnpop-dashboard
+    ports:
+      - "3000:80"
+    volumes:
+      - ./frontend-dashboard/index.html:/usr/share/nginx/html/index.html
+
+  frontend-mobile:
+    image: nginx:alpine
+    container_name: tmnpop-mobile
+    ports:
+      - "3001:80"
+    volumes:
+      - ./frontend-mobile/index.html:/usr/share/nginx/html/index.html
+
+volumes:
+  postgres_data:

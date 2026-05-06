@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>TMN V2 - Mobile</title>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/html5-qrcode" crossorigin></script>
+    <script src="https://unpkg.com/localforage@1.10.0/dist/localforage.min.js"></script>
+    <style>
+        :root { --app-height: 100dvh; }
+        html, body {
+            height: 100%; height: var(--app-height);
+            margin: 0; padding: 0; overflow: hidden;
+            background-color: #f8fafc;
+            -webkit-tap-highlight-color: transparent;
+        }
+        #app { height: 100%; display: flex; flex-direction: column; }
+        .safe-pb { padding-bottom: env(safe-area-inset-bottom); }
+        #reader video { object-fit: cover !important; }
+        .flex-1 { flex: 1 1 auto; min-height: 0; }
+    </style>
+</head>
+<body class="font-sans antialiased text-slate-900">
+    <div id="app">
+        <!-- IDENTITY SELECTION (LOGIN) -->
+        <div v-if="!currentUser" class="max-w-md mx-auto flex flex-col items-center justify-center bg-red-600 h-full text-white p-6 text-center w-full">
+            <h1 class="text-4xl font-black italic tracking-tighter mb-2">TMN V2</h1>
+            <p class="text-red-200 mb-12 text-sm font-bold uppercase tracking-widest">Enterprise Ops</p>
+            <div class="bg-white p-6 rounded-3xl w-full text-slate-900 shadow-2xl">
+                <h2 class="font-black text-lg uppercase mb-4 text-left tracking-tight">Select Identity</h2>
+                <div class="space-y-2 max-h-80 overflow-y-auto pr-1">
+                    <button v-for="op in operators" :key="op.id" @click="handleLogin(op)" class="w-full text-left p-4 rounded-xl border border-slate-100 hover:border-red-500 hover:bg-red-50 transition-all group">
+                        <div class="font-black uppercase text-sm group-hover:text-red-600">{{ op.name }}</div>
+                        <div class="text-[10px] text-slate-400 font-bold uppercase tracking-widest">{{ op.grid_zone }}</div>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- MAIN APP -->
+        <div v-else class="max-w-md mx-auto flex-1 flex flex-col bg-white shadow-2xl overflow-hidden w-full h-full text-slate-900">
+            <header class="bg-red-600 p-4 text-white flex justify-between items-center shrink-0 z-20 font-black italic">
+                <div class="flex items-center gap-2">
+                    <h1 class="text-xl tracking-tighter">TMN OPS</h1>
+                    <span v-if="!isOnline" class="text-[9px] bg-amber-500 px-2 py-0.5 rounded text-white not-italic">OFFLINE</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <span v-if="offlineQueue.length > 0" @click="syncOfflineQueue" class="text-[10px] bg-white text-red-600 px-2 py-1 rounded-full not-italic shadow-sm cursor-pointer animate-pulse">
+                        {{ offlineQueue.length }} PENDING
+                    </span>
+                    <span @click="handleLogout" class="text-[10px] bg-red-800 px-3 py-1 rounded-full not-italic cursor-pointer hover:bg-red-900 uppercase">
+                        {{ currentUser.name }}
+                    </span>
+                </div>
+            </header>
+
+            <main class="flex-1 flex flex-col overflow-hidden bg-slate-50 relative">
+                <!-- TAB: CAPTURE -->
+                <div v-if="activeTab === 'tasks'" class="flex-1 flex flex-col p-5 overflow-y-auto">
+                    <!-- VIEW: SCAN -->
+                    <div v-if="view === 'scan'" class="flex-1 flex flex-col items-center justify-center">
+                        <div class="bg-white p-6 rounded-3xl shadow-xl border border-slate-100 mb-8 text-center w-full font-black uppercase">Scan Screen QR</div>
+                        <div id="reader" class="w-full aspect-square border-8 border-white rounded-[40px] overflow-hidden shadow-2xl bg-slate-200"></div>
+                        <button @click="handleScanSuccess('QR_S001')" class="mt-8 text-slate-300 text-[10px] font-bold uppercase border border-slate-200 px-6 py-3 rounded-full">Dev: Mock Scan</button>
+                        
+                        <div class="mt-8 w-full bg-white rounded-3xl p-4 shadow-sm border border-slate-100">
+                            <div class="flex justify-between items-center mb-3">
+                                <h3 class="text-xs font-black uppercase text-slate-400 tracking-widest">Your Route ({{ pendingTasks.length }})</h3>
+                                <button @click="fetchPendingTasks" class="text-[10px] text-blue-600 font-black uppercase">Refresh</button>
+                            </div>
+                            <div class="space-y-2 max-h-48 overflow-y-auto">
+                                <div v-if="pendingTasks.length === 0" class="text-[10px] text-center text-slate-400 py-4 font-bold uppercase">All caught up!</div>
+                                <div v-for="pt in pendingTasks" :key="pt.screen_id" class="flex justify-between items-center p-3 bg-slate-50 rounded-xl border border-slate-100">
+                                    <div class="flex items-center min-w-0 flex-1 mr-3">
+                                        <div v-if="pt.route_order" class="w-6 h-6 rounded-full bg-slate-900 text-white flex items-center justify-center text-[10px] font-black mr-3 shrink-0">{{ pt.route_order }}</div>
+                                        <div v-else class="w-6 h-6 rounded-full bg-slate-200 text-slate-400 flex items-center justify-center text-[10px] font-black mr-3 shrink-0">-</div>
+                                        <div class="min-w-0 flex-1">
+                                            <div class="text-xs font-black uppercase truncate">{{ pt.building_name }}</div>
+                                            <div class="text-[9px] text-slate-500 font-bold mt-0.5 truncate">
+                                                <span class="text-red-600 font-black">{{ pt.advertiser_name || 'No Client' }}</span> • {{ pt.campaign_name }}
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <button @click="handleScanSuccess(pt.qr_code)" class="text-[10px] bg-slate-900 text-white px-3 py-1.5 rounded-lg font-bold uppercase shrink-0">Select</button>
+                                </div>
+                            </div>
+                        </div>
+                        <div v-if="loading" class="absolute inset-0 bg-white/80 flex items-center justify-center z-50 font-black text-blue-600 animate-pulse uppercase">Verifying...</div>
+                    </div>
+
+                    <!-- VIEW: CAPTURE -->
+                    <div v-if="view === 'capture'" class="flex-1 flex flex-col min-h-0">
+                        <div class="mb-4 bg-white p-4 rounded-2xl shadow-sm flex items-center justify-between border border-slate-100">
+                            <p class="text-base font-black uppercase truncate">{{ screenData?.building_name }}</p>
+                            <p class="text-[10px] font-black text-slate-400 font-mono">{{ screenData?.id }}</p>
+                        </div>
+                        <div class="flex-1 bg-black rounded-[32px] overflow-hidden relative shadow-2xl border-4 border-white">
+                            <video id="video" autoPlay playsInline muted class="w-full h-full object-cover"></video>
+                        </div>
+                        <div class="py-6 shrink-0">
+                            <button @click="takePhoto" class="w-full bg-red-600 text-white py-5 rounded-[24px] text-xl font-black shadow-xl uppercase tracking-tight active:scale-95 transition-all">Take Photo</button>
+                        </div>
+                    </div>
+
+                    <!-- VIEW: UPLOAD -->
+                    <div v-if="view === 'upload'" class="flex-1 flex flex-col min-h-0">
+                        <h2 class="text-lg font-black mb-4 uppercase italic tracking-tight">Confirm Proof</h2>
+                        <div class="relative flex-1 bg-slate-200 rounded-[32px] overflow-hidden shadow-2xl border-4 border-white mb-6">
+                            <img :src="photo" class="w-full h-full object-contain" />
+                        </div>
+                        <div class="flex space-x-3 pb-4">
+                            <button @click="view = 'capture'" class="flex-1 bg-white border-2 border-slate-200 py-4 rounded-2xl font-black text-slate-400 uppercase text-[10px]">Retake</button>
+                            <button @click="uploadPhoto" :disabled="loading" class="flex-[2] bg-green-600 text-white py-4 rounded-2xl font-black shadow-xl uppercase text-xs tracking-widest">Upload Proof</button>
+                        </div>
+                    </div>
+
+                    <!-- VIEW: SUCCESS -->
+                    <div v-if="view === 'success'" class="flex-1 flex flex-col items-center justify-center text-center p-8">
+                        <div class="w-24 h-24 bg-emerald-100 rounded-full flex items-center justify-center mb-8"><svg class="w-12 h-12 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="4"><path d="M5 13l4 4L19 7"></path></svg></div>
+                        <h2 class="text-4xl font-black text-slate-900 mb-8 tracking-tighter uppercase italic">Verified!</h2>
+                        <button @click="view = 'scan'" class="w-full bg-red-600 text-white py-5 rounded-[24px] shadow-2xl text-xs tracking-[0.2em] font-black uppercase">Scan Next</button>
+                    </div>
+                </div>
+
+                <!-- TAB: HISTORY -->
+                <div v-if="activeTab === 'history'" class="flex-1 flex flex-col overflow-hidden h-full">
+                    <div class="p-4 bg-white border-b border-slate-100 shrink-0">
+                        <div class="flex justify-between items-center mb-3">
+                            <h2 class="text-xl font-black uppercase italic tracking-tight">Activity Log</h2>
+                            <button @click="selectAllHistory" class="text-[9px] font-black text-blue-600 bg-blue-50 px-3 py-2 rounded-lg border border-blue-100 uppercase tracking-widest">Select All</button>
+                        </div>
+                        <div class="flex space-x-2">
+                            <select class="flex-1 text-[10px] bg-slate-50 border border-slate-200 rounded-lg p-2 font-bold outline-none" v-model="advFilter">
+                                <option value="">ALL CLIENTS</option>
+                                <option v-for="a in advertisers" :key="a.id" :value="a.id">{{ a.name.toUpperCase() }}</option>
+                            </select>
+                            <button @click="cycleFilter = !cycleFilter" :class="['px-4 py-2 text-[10px] font-black rounded-lg border transition-all', cycleFilter ? 'bg-red-600 border-red-600 text-white' : 'bg-slate-50 border-slate-200 text-slate-400']">{{ cycleFilter ? 'WEEKLY' : 'ALL' }}</button>
+                        </div>
+                    </div>
+                    <div class="flex-1 overflow-y-auto p-4 space-y-3 pb-36">
+                        <div v-if="filteredHistory.length === 0" class="text-center py-20 bg-white rounded-3xl border-2 border-dashed border-slate-100 text-slate-300 font-bold uppercase text-[10px]">No activity</div>
+                        <div v-for="item in filteredHistory" :key="item.id" @click="toggleSelection(item.id)" :class="['bg-white rounded-3xl overflow-hidden shadow-sm border transition-all flex flex-col relative', selectedIds.includes(item.id) ? 'border-red-600 ring-4 ring-red-100' : 'border-slate-100']">
+                            <div class="flex h-24">
+                                <div class="w-24 h-full bg-slate-100 shrink-0 relative">
+                                    <img v-if="item.url" :src="API_BASE + item.url" class="w-full h-full object-cover" />
+                                    <div v-else class="w-full h-full flex items-center justify-center text-[7px] text-slate-300 uppercase">No Img</div>
+                                    <div :class="['absolute top-2 left-2 w-5 h-5 rounded-full border-2 flex items-center justify-center', selectedIds.includes(item.id) ? 'bg-red-600 border-red-600' : 'bg-white/80 border-slate-300']">
+                                        <svg v-if="selectedIds.includes(item.id)" class="w-3 h-3 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="4"><path d="M5 13l4 4L19 7"></path></svg>
+                                    </div>
+                                </div>
+                                <div class="flex-1 p-4 flex flex-col justify-between min-w-0">
+                                    <div class="flex justify-between items-start">
+                                        <p class="font-black text-xs truncate uppercase leading-none">{{ item.building_name || 'UNDEFINED' }}</p>
+                                        <p class="text-[8px] font-mono text-blue-600 font-black">{{ formatTime(item.timestamp) }}</p>
+                                    </div>
+                                    <div class="flex justify-between items-center">
+                                        <p class="text-[9px] font-bold text-slate-400 truncate">ID: {{ item.qr_code }}</p>
+                                        <span :class="['text-[8px] px-2 py-1 rounded-full font-black uppercase tracking-tighter shrink-0 border', getStatusClass(item.status)]">{{ item.status }}</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <!-- ADMIN FEEDBACK -->
+                            <div v-if="item.review_note" class="mx-4 mb-4 px-3 py-2 bg-red-50 rounded-xl border border-red-100">
+                                <p class="text-[7px] font-black text-red-600 uppercase tracking-widest mb-0.5">Admin Feedback:</p>
+                                <p class="text-[10px] text-red-800 font-bold leading-tight italic">"{{ item.review_note }}"</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </main>
+
+            <footer class="bg-white border-t border-slate-100 flex justify-around shadow-2xl shrink-0 safe-pb px-4">
+                <button @click="activeTab = 'tasks'; view = 'scan'" :class="['flex-1 flex flex-col items-center py-4 transition-all', activeTab === 'tasks' ? 'text-red-600' : 'text-slate-300 opacity-60']">
+                    <span class="text-[8px] font-black uppercase tracking-widest">Capture</span>
+                </button>
+                <button @click="activeTab = 'history'" :class="['flex-1 flex flex-col items-center py-4 transition-all', activeTab === 'history' ? 'text-red-600' : 'text-slate-300 opacity-60']">
+                    <span class="text-[8px] font-black uppercase tracking-widest">History</span>
+                </button>
+            </footer>
+        </div>
+    </div>
+
+    <script type="text/babel">
+        const { createApp, ref, onMounted, computed, watch } = Vue;
+
+        createApp({
+            setup() {
+                const API_BASE = window.location.origin;
+                const activeTab = ref('tasks');
+                const view = ref('scan');
+                const currentUser = ref(null);
+                const operators = ref([]);
+                const advertisers = ref([]);
+                const pendingTasks = ref([]);
+                const history = ref([]);
+                const offlineQueue = ref([]);
+                const isOnline = ref(navigator.onLine);
+                const loading = ref(false);
+                const screenData = ref(null);
+                const location = ref({ lat: 0, lng: 0 });
+                const photo = ref(null);
+                const advFilter = ref("");
+                const cycleFilter = ref(false);
+                const selectedIds = ref([]);
+                const cycle = ref({ start: '2026-04-13', end: '2026-04-19' });
+
+                const scannerRef = ref(null);
+                const streamRef = ref(null);
+
+                // --- LOGIC ---
+                const handleLogin = (op) => {
+                    currentUser.value = op;
+                    localStorage.setItem('tmn_current_user', JSON.stringify(op));
+                    fetchData();
+                };
+
+                const handleLogout = () => {
+                    currentUser.value = null;
+                    localStorage.removeItem('tmn_current_user');
+                    stopAllMedia();
+                };
+
+                const fetchData = async () => {
+                    if (!currentUser.value) return;
+                    fetchPendingTasks();
+                    fetchHistory();
+                };
+
+                const fetchPendingTasks = async () => {
+                    try {
+                        const res = await fetch(`${API_BASE}/api/tasks/pending?operator_id=${currentUser.value.id}`);
+                        const data = await res.json();
+                        pendingTasks.value = Array.isArray(data) ? data : [];
+                    } catch (e) {}
+                };
+
+                const fetchHistory = async () => {
+                    try {
+                        const res = await fetch(`${API_BASE}/api/dashboard/photos`);
+                        const data = await res.json();
+                        history.value = Array.isArray(data) ? data : [];
+                    } catch (e) {}
+                };
+
+                const stopAllMedia = async () => {
+                    if (scannerRef.value) { try { await scannerRef.value.stop(); } catch(e) {} scannerRef.value = null; }
+                    if (streamRef.value) { streamRef.value.getTracks().forEach(t => t.stop()); streamRef.value = null; }
+                };
+
+                const startScanner = () => {
+                    const html5QrCode = new Html5Qrcode("reader");
+                    scannerRef.value = html5QrCode;
+                    html5QrCode.start({ facingMode: "environment" }, { fps: 10, qrbox: 250 }, (txt) => handleScanSuccess(txt), () => {}).catch(() => {});
+                };
+
+                const handleScanSuccess = async (qr) => {
+                    loading.value = true;
+                    try {
+                        const res = await fetch(`${API_BASE}/api/screens/${qr}`);
+                        const data = await res.json();
+                        screenData.value = data;
+                        navigator.geolocation.getCurrentPosition(pos => {
+                            location.value = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+                            view.value = 'capture';
+                            loading.value = false;
+                        }, () => {
+                            location.value = { lat: 0, lng: 0 };
+                            view.value = 'capture';
+                            loading.value = false;
+                        });
+                    } catch(e) { loading.value = false; view.value = 'scan'; }
+                };
+
+                const takePhoto = () => {
+                    const video = document.getElementById('video');
+                    const canvas = document.createElement('canvas');
+                    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(video, 0, 0);
+                    ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillRect(0, canvas.height-100, canvas.width, 100);
+                    ctx.fillStyle = "white"; ctx.font = "24px Arial";
+                    ctx.fillText(`TMN V2 - ${screenData.value.building_name}`, 20, canvas.height-70);
+                    ctx.fillText(`Screen: ${screenData.value.id} | ${new Date().toLocaleString()}`, 20, canvas.height-40);
+                    photo.value = canvas.toDataURL('image/jpeg', 0.8);
+                    stopAllMedia();
+                    view.value = 'upload';
+                };
+
+                const uploadPhoto = async () => {
+                    loading.value = true;
+                    const payload = {
+                        id: `local_${Date.now()}`,
+                        photo: photo.value,
+                        screen_id: screenData.value.id,
+                        operator_id: currentUser.value.id,
+                        lat: location.value.lat, lng: location.value.lng,
+                        timestamp: new Date().toISOString()
+                    };
+                    try {
+                        if (!navigator.onLine) throw new Error("Offline");
+                        const blob = await (await fetch(photo.value)).blob();
+                        const fd = new FormData();
+                        fd.append('photo', blob, 'pop.jpg');
+                        fd.append('screen_id', payload.screen_id);
+                        fd.append('operator_id', payload.operator_id);
+                        fd.append('lat', payload.lat); fd.append('lng', payload.lng);
+                        fd.append('timestamp', payload.timestamp);
+                        const res = await fetch(`${API_BASE}/api/upload`, { method: 'POST', body: fd });
+                        if (res.ok) { view.value = 'success'; fetchData(); }
+                        else throw new Error("Fail");
+                    } catch (e) {
+                        await localforage.setItem(payload.id, payload);
+                        loadOfflineQueue();
+                        alert("Offline: Saved Locally.");
+                        view.value = 'success';
+                    }
+                    loading.value = false;
+                };
+
+                const loadOfflineQueue = async () => {
+                    const keys = await localforage.keys();
+                    offlineQueue.value = keys;
+                };
+
+                const syncOfflineQueue = async () => {
+                    if (!navigator.onLine || offlineQueue.value.length === 0) return;
+                    for (const key of offlineQueue.value) {
+                        const p = await localforage.getItem(key);
+                        if (!p) continue;
+                        const blob = await (await fetch(p.photo)).blob();
+                        const fd = new FormData();
+                        fd.append('photo', blob, 'pop.jpg');
+                        fd.append('screen_id', p.screen_id); fd.append('operator_id', p.operator_id);
+                        fd.append('lat', p.lat); fd.append('lng', p.lng); fd.append('timestamp', p.timestamp);
+                        const res = await fetch(`${API_BASE}/api/upload`, { method: 'POST', body: fd });
+                        if (res.ok) await localforage.removeItem(key);
+                    }
+                    loadOfflineQueue(); fetchData();
+                };
+
+                // --- HELPERS ---
+                const formatTime = (ts) => new Date(ts).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', hour12:false});
+                const getStatusClass = (s) => {
+                    const map = { approved: 'bg-emerald-50 text-emerald-600 border-emerald-100', rejected: 'bg-red-50 text-red-600 border-red-100', pending: 'bg-amber-50 text-amber-600 border-amber-100' };
+                    return map[s] || map.pending;
+                };
+                const toggleSelection = (id) => {
+                    if (selectedIds.value.includes(id)) selectedIds.value = selectedIds.value.filter(i => i !== id);
+                    else selectedIds.value.push(id);
+                };
+                const filteredHistory = computed(() => {
+                    return history.value.filter(h => {
+                        if (advFilter.value && h.advertiser_id != advFilter.value) return false;
+                        return true;
+                    });
+                });
+
+                // --- LIFECYCLE ---
+                onMounted(() => {
+                    localforage.config({ name: 'TMN_POP_V2', storeName: 'offline_queue' });
+                    const saved = localStorage.getItem('tmn_current_user');
+                    if (saved) currentUser.value = JSON.parse(saved);
+                    fetch(`${API_BASE}/api/operators`).then(r => r.json()).then(d => operators.value = d);
+                    fetch(`${API_BASE}/api/advertisers`).then(r => r.json()).then(d => advertisers.value = d);
+                    loadOfflineQueue();
+                    window.addEventListener('online', () => { isOnline.value = true; syncOfflineQueue(); });
+                    window.addEventListener('offline', () => isOnline.value = false);
+                    setInterval(() => { if (isOnline.value) syncOfflineQueue(); }, 15000);
+                    setInterval(() => { if (activeTab.value === 'history') fetchHistory(); }, 10000);
+                });
+
+                watch([view, activeTab, currentUser], async () => {
+                    await stopAllMedia();
+                    if (currentUser.value && activeTab.value === 'tasks') {
+                        if (view.value === 'scan') startScanner();
+                        if (view.value === 'capture') {
+                            const v = document.getElementById('video');
+                            const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+                            streamRef.value = s; if (v) v.srcObject = s;
+                        }
+                    }
+                });
+
+                return {
+                    API_BASE, activeTab, view, currentUser, operators, advertisers, pendingTasks, history, offlineQueue, isOnline, loading, screenData, photo, advFilter, cycleFilter, selectedIds,
+                    handleLogin, handleLogout, handleScanSuccess, takePhoto, uploadPhoto, syncOfflineQueue, formatTime, getStatusClass, toggleSelection, filteredHistory, fetchPendingTasks
+                };
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>

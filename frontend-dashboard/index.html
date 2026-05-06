@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TMN V2 - Command Center</title>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://maps.googleapis.com/maps/api/js?key=YOUR_API_KEY" async defer></script>
+</head>
+<body class="bg-slate-100 font-sans text-slate-900">
+    <div id="app">
+        <!-- LIGHTBOX -->
+        <div v-if="previewImg" class="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/90 p-5 lg:p-20 backdrop-blur-md transition-all duration-300" @click="previewImg = null">
+            <button class="absolute top-8 right-8 text-white text-5xl font-light hover:scale-110 transition-transform">&times;</button>
+            <img :src="previewImg" class="max-h-full max-w-full rounded-2xl shadow-2xl object-contain border-4 border-white/10" @click.stop />
+            <div class="absolute bottom-10 text-white/50 text-xs font-bold uppercase tracking-widest">Click anywhere to close</div>
+        </div>
+
+        <aside class="fixed inset-y-0 left-0 hidden w-64 border-r border-slate-800 bg-slate-950 text-white lg:block">
+            <div class="p-6">
+                <div class="text-xs font-black uppercase tracking-[0.3em] text-red-500">TMN V2</div>
+                <h1 class="mt-3 text-2xl font-black tracking-tight">Enterprise</h1>
+                <p class="mt-2 text-sm text-slate-400 italic">Command Center</p>
+            </div>
+            <nav class="space-y-1 px-3 text-sm font-bold">
+                <button v-for="item in navItems" :key="item" @click="view = item" :class="['block w-full rounded px-4 py-3 text-left capitalize transition-colors', view === item ? 'bg-red-600 text-white' : 'text-slate-400 hover:bg-slate-900']">{{ item.replace('_', ' ') }}</button>
+            </nav>
+        </aside>
+
+        <main class="lg:pl-64">
+            <header class="sticky top-0 z-20 border-b border-slate-200 bg-white/95 px-5 py-4 backdrop-blur lg:px-8">
+                <div class="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+                    <div>
+                        <h2 class="text-2xl font-black tracking-tight">V2 Operations Console</h2>
+                        <p class="text-sm text-slate-500">{{ cycle.name }} · {{ cycle.start || '--' }} to {{ cycle.end || '--' }}</p>
+                    </div>
+                    <div class="grid grid-cols-1 gap-2 sm:grid-cols-4 xl:w-[720px]">
+                        <input class="rounded border border-slate-200 px-3 py-2 text-sm font-bold outline-none focus:border-red-500" v-model="cycle.name" />
+                        <input type="date" class="rounded border border-slate-200 px-3 py-2 text-sm font-bold outline-none focus:border-red-500" v-model="cycle.start" />
+                        <input type="date" class="rounded border border-slate-200 px-3 py-2 text-sm font-bold outline-none focus:border-red-500" v-model="cycle.end" />
+                        <button @click="saveCycle" class="rounded bg-slate-900 px-4 py-2 text-sm font-black uppercase text-white hover:bg-red-600 transition-colors">Save Cycle</button>
+                    </div>
+                </div>
+            </header>
+
+            <section class="px-5 py-6 lg:px-8">
+                <!-- NOTICE -->
+                <div v-if="notice" class="mb-4 flex items-center justify-between rounded border border-red-100 bg-red-50 px-4 py-3 text-sm font-bold text-red-700">
+                    <span>{{ notice }}</span><button @click="notice = ''" class="text-red-900">Close</button>
+                </div>
+
+                <!-- VIEW: OVERVIEW -->
+                <div v-if="view === 'overview'" class="space-y-6">
+                    <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-6">
+                        <div class="rounded border border-slate-200 bg-white p-4">
+                            <div class="text-xs font-black uppercase tracking-wide text-slate-400">Total Sites</div>
+                            <div class="mt-2 text-3xl font-black">{{ stats.total_screens || 0 }}</div>
+                        </div>
+                        <div class="rounded border border-slate-200 bg-white p-4">
+                            <div class="text-xs font-black uppercase tracking-wide text-slate-400">Captured</div>
+                            <div class="mt-2 text-3xl font-black text-blue-600">{{ stats.completed_photos || 0 }}</div>
+                        </div>
+                        <div class="rounded border border-slate-200 bg-white p-4">
+                            <div class="text-xs font-black uppercase tracking-wide text-slate-400">Pending</div>
+                            <div class="mt-2 text-3xl font-black text-amber-600">{{ stats.pending_photos || 0 }}</div>
+                        </div>
+                        <div class="rounded border border-slate-200 bg-white p-4">
+                            <div class="text-xs font-black uppercase tracking-wide text-slate-400">Approved</div>
+                            <div class="mt-2 text-3xl font-black text-emerald-600">{{ stats.approved_photos || 0 }}</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- VIEW: CAMPAIGNS -->
+                <div v-if="view === 'campaigns'" class="grid gap-6 xl:grid-cols-[380px_minmax(0,1fr)]">
+                    <div class="space-y-6">
+                        <div class="rounded border border-slate-200 bg-white p-4">
+                            <h3 class="mb-4 text-lg font-black uppercase italic tracking-tighter">Create Campaign</h3>
+                            <div class="space-y-3">
+                                <input class="w-full rounded border border-slate-200 px-3 py-2 text-sm font-bold" placeholder="Campaign name" v-model="newCampaign.name" />
+                                <select class="w-full rounded border border-slate-200 px-3 py-2 text-sm font-bold" v-model="newCampaign.advertiser_id">
+                                    <option value="">No client lock</option>
+                                    <option v-for="ad in advertisers" :key="ad.id" :value="ad.id">{{ ad.name }}</option>
+                                </select>
+                                <div class="grid grid-cols-2 gap-2">
+                                    <input type="date" class="rounded border border-slate-200 px-3 py-2 text-sm font-bold" v-model="newCampaign.start_date" />
+                                    <input type="date" class="rounded border border-slate-200 px-3 py-2 text-sm font-bold" v-model="newCampaign.end_date" />
+                                </div>
+                                <button @click="createCampaign" class="w-full rounded bg-red-600 py-3 text-sm font-black uppercase text-white shadow-lg active:scale-95 transition-all">Create Campaign</button>
+                            </div>
+                        </div>
+
+                        <div class="rounded border border-slate-200 bg-white p-4">
+                            <h3 class="mb-4 text-lg font-black">Active Campaigns</h3>
+                            <div class="space-y-2 max-h-96 overflow-y-auto pr-1">
+                                <button v-for="c in campaigns" :key="c.id" @click="activeCampaignId = c.id" :class="['w-full rounded-xl border p-4 text-left transition-all', activeCampaignId == c.id ? 'border-red-500 bg-red-50' : 'border-slate-200 bg-white hover:bg-slate-50']">
+                                    <div class="flex justify-between items-start mb-2">
+                                        <div class="font-black text-sm uppercase tracking-tight leading-none">{{ c.name }}</div>
+                                        <span v-if="c.advertiser_name" class="text-[8px] bg-red-600 text-white px-2 py-1 rounded-full font-black uppercase tracking-tighter">{{ c.advertiser_name }}</span>
+                                    </div>
+                                    <div class="text-[10px] text-slate-400 font-bold uppercase tracking-widest">{{ c.start_date }} to {{ c.end_date }}</div>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="rounded border border-slate-200 bg-white p-4">
+                            <h3 class="mb-4 text-lg font-black">Site Picker</h3>
+                            <p class="text-[10px] text-slate-400 mb-4 font-bold uppercase">Select screens to add to campaign</p>
+                            <div class="space-y-2 max-h-96 overflow-y-auto pr-2">
+                                <div v-for="s in availableSites" :key="s.id" class="flex items-center gap-3 p-2 rounded-lg border border-slate-100 hover:bg-slate-50">
+                                    <input type="checkbox" v-model="selectedSitesToAdd" :value="s.id" class="w-4 h-4 rounded text-red-600" />
+                                    <div class="min-w-0 flex-1">
+                                        <div class="text-xs font-black truncate">{{ s.building_name }}</div>
+                                        <div class="text-[9px] text-slate-400 font-mono">{{ s.id }}</div>
+                                    </div>
+                                </div>
+                            </div>
+                            <button @click="addSitesToCampaign" :disabled="selectedSitesToAdd.length === 0" class="mt-4 w-full rounded bg-slate-900 py-3 text-xs font-black uppercase text-white disabled:bg-slate-200">Add Selected</button>
+                        </div>
+                    </div>
+
+                    <div class="space-y-6">
+                        <div class="rounded border border-slate-200 bg-white p-4">
+                            <h3 class="mb-4 text-lg font-black italic">Task Dispatch & Routing</h3>
+                            <div class="mb-6 flex flex-wrap items-center gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-100">
+                                <div class="flex-1 min-w-[200px]">
+                                    <label class="text-[10px] font-black uppercase text-slate-400 mb-1 block">1. Select Operator</label>
+                                    <select class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold" v-model="assignment.operator_id">
+                                        <option value="">No assignment</option>
+                                        <option v-for="op in operators" :key="op.id" :value="op.id">{{ op.name }} · {{ op.grid_zone }}</option>
+                                    </select>
+                                </div>
+                                <div class="flex-1 min-w-[150px]">
+                                    <label class="text-[10px] font-black uppercase text-slate-400 mb-1 block">2. Deadline</label>
+                                    <input type="date" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold" v-model="assignment.due_at" />
+                                </div>
+                                <div class="flex-none">
+                                    <label class="text-[10px] font-black uppercase text-slate-400 mb-1 block">3. Dispatch</label>
+                                    <button @click="assignSelectedTasks" :disabled="selectedTaskScreens.length === 0 || !assignment.operator_id" class="rounded-xl bg-red-600 px-6 py-2 text-xs font-black uppercase text-white shadow-lg active:scale-95 transition-all disabled:bg-slate-300">Assign & Set Route</button>
+                                </div>
+                            </div>
+                            <div class="overflow-x-auto">
+                                <table class="w-full text-left text-sm">
+                                    <thead class="bg-slate-50 text-[10px] uppercase font-black text-slate-500">
+                                        <tr><th class="px-4 py-3">#</th><th class="px-4 py-3">Site Details</th><th class="px-4 py-3">Status</th><th class="px-4 py-3">Operator</th><th class="px-4 py-3">Proof</th></tr>
+                                    </thead>
+                                    <tbody class="divide-y divide-slate-100">
+                                        <tr v-for="task in tasks" :key="task.id" :class="[selectedTaskScreens.includes(task.screen_id) ? 'bg-red-50/30' : '']">
+                                            <td class="px-4 py-3"><div class="flex items-center gap-3"><input type="checkbox" v-model="selectedTaskScreens" :value="task.screen_id" /><span class="text-[10px] font-black text-slate-300">{{ task.route_order || '-' }}</span></div></td>
+                                            <td class="px-4 py-3"><div class="font-black text-sm uppercase tracking-tight">{{ task.building_name }}</div><div class="text-[10px] font-mono text-slate-400 uppercase">{{ task.screen_id }}</div></td>
+                                            <td class="px-4 py-3"><span :class="['rounded px-2 py-1 text-[10px] font-black uppercase border', getTaskStatusClass(task.status)]">{{ task.status }}</span></td>
+                                            <td class="px-4 py-3"><div class="text-xs font-black">{{ task.operator_name || 'UNASSIGNED' }}</div><div class="text-[10px] font-bold text-slate-400">{{ task.due_at }}</div></td>
+                                            <td class="px-4 py-3 text-xs text-slate-500 font-mono">{{ task.latest_photo_timestamp ? task.latest_photo_timestamp.split('T')[0] : '--' }}</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- VIEW: ANALYTICS -->
+                <div v-if="view === 'analytics'" class="space-y-6">
+                    <div class="rounded border border-slate-200 bg-white p-4">
+                        <h3 class="mb-4 text-lg font-black uppercase italic tracking-tighter">Campaign Progress Cards</h3>
+                        <div class="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
+                            <div v-for="c in analytics.progress" :key="c.id" :class="['group relative border-2 p-6 rounded-2xl transition-all duration-500', (c.approved_tasks >= c.total_tasks && c.total_tasks > 0) ? 'border-emerald-500 bg-emerald-50/30' : 'border-slate-100 bg-white']">
+                                <div class="flex justify-between font-black mb-1 uppercase text-xs tracking-widest">
+                                    <div class="flex flex-col">
+                                        <span class="text-[9px] font-black text-slate-400 bg-slate-100 px-2 py-0.5 rounded-sm self-start mb-1 truncate max-w-[140px] uppercase">{{ c.advertiser_name || 'UNASSIGNED' }}</span>
+                                        <span :class="[(c.approved_tasks >= c.total_tasks && c.total_tasks > 0) ? 'text-emerald-700' : 'text-slate-900']">{{ c.name }}</span>
+                                    </div>
+                                    <span :class="['text-xl', (c.approved_tasks >= c.total_tasks && c.total_tasks > 0) ? 'text-emerald-600' : 'text-slate-400']">{{ Math.round((c.approved_tasks/c.total_tasks)*100) || 0 }}%</span>
+                                </div>
+                                <div class="w-full bg-slate-100 h-4 rounded-full overflow-hidden mb-6 border border-slate-200">
+                                    <div :class="['h-full transition-all duration-1000', (c.approved_tasks >= c.total_tasks && c.total_tasks > 0) ? 'bg-emerald-500' : 'bg-slate-400']" :style="{width: (Math.round((c.approved_tasks/c.total_tasks)*100) || 0) + '%'}"></div>
+                                </div>
+                                <div class="flex justify-between items-end">
+                                    <div><div class="text-[10px] font-black uppercase text-slate-400">Validated Proof</div><div class="text-lg font-black">{{ c.approved_tasks }} <span class="text-slate-300 font-bold">/ {{ c.total_tasks }}</span></div></div>
+                                    <button @click="triggerZip(c.id, c.advertiser_id)" :class="['px-6 py-3 rounded-xl text-[11px] font-black uppercase tracking-tighter transition-all duration-300', (c.approved_tasks >= c.total_tasks && c.total_tasks > 0) ? 'bg-emerald-600 text-white shadow-lg scale-105' : 'bg-slate-100 text-slate-400 cursor-not-allowed']">
+                                        {{ (c.approved_tasks >= c.total_tasks && c.total_tasks > 0) ? '✨ Generate ZIP' : 'In Progress' }}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- VIEW: REVIEW -->
+                <div v-if="view === 'review'" class="grid gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
+                    <div class="rounded border border-slate-200 bg-white p-4">
+                        <h3 class="mb-4 text-lg font-black uppercase italic tracking-tighter">Review Queue</h3>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left text-sm">
+                                <thead class="bg-slate-50 text-xs uppercase font-black text-slate-500">
+                                    <tr><th class="px-4 py-3">Photo</th><th class="px-4 py-3">Site</th><th class="px-4 py-3">Client</th><th class="px-4 py-3">Status</th><th class="px-4 py-3">Action</th></tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-100">
+                                    <tr v-for="p in photos" :key="p.id" @click="activePhoto = p" :class="['cursor-pointer hover:bg-slate-50', activePhoto?.id === p.id ? 'bg-red-50/50' : '']">
+                                        <td class="px-4 py-3" @click.stop="previewImg = API_BASE + p.url">
+                                            <div class="relative group/thumb overflow-hidden rounded-lg">
+                                                <img :src="API_BASE + p.url" class="h-14 w-20 object-cover" />
+                                                <div class="absolute inset-0 bg-black/20 flex items-center justify-center opacity-0 group-hover/thumb:opacity-100 transition-opacity"><span class="text-white text-[10px] font-black uppercase">Zoom</span></div>
+                                            </div>
+                                        </td>
+                                        <td class="px-4 py-3"><div class="font-black text-xs uppercase">{{ p.building_name }}</div><div class="text-[9px] font-mono text-slate-400">{{ p.qr_code }}</div></td>
+                                        <td class="px-4 py-3"><span class="text-[10px] font-black uppercase text-red-600">{{ p.advertiser_name || 'Unassigned' }}</span></td>
+                                        <td class="px-4 py-3"><span :class="['px-2 py-1 rounded text-[9px] font-black uppercase border', getTaskStatusClass(p.status)]">{{ p.status }}</span></td>
+                                        <td class="px-4 py-3" @click.stop><div class="flex gap-2"><button @click="updatePhotoStatus(p.id, 'approved')" class="rounded bg-emerald-50 px-2 py-1 text-xs font-black text-emerald-700">OK</button><button @click="updatePhotoStatus(p.id, 'rejected')" class="rounded bg-red-50 px-2 py-1 text-xs font-black text-red-700">Reject</button></div></td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div class="rounded border border-slate-200 bg-white p-4 sticky top-24 h-fit">
+                        <h3 class="mb-4 text-lg font-black uppercase tracking-tighter">Selected Proof</h3>
+                        <div v-if="activePhoto" class="space-y-4">
+                            <div class="relative group cursor-zoom-in" @click="previewImg = API_BASE + activePhoto.url">
+                                <img :src="API_BASE + activePhoto.url" class="h-64 w-full rounded bg-slate-100 object-cover border" />
+                                <div class="absolute inset-0 bg-black/20 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"><span class="bg-white/90 px-4 py-2 rounded-full text-[10px] font-black uppercase shadow-lg tracking-widest">Click to enlarge</span></div>
+                            </div>
+                            <div class="grid grid-cols-2 gap-3 text-sm">
+                                <div class="bg-slate-50 p-3 rounded-xl"><div class="text-[9px] font-black uppercase text-slate-400">Site</div><div class="font-black text-xs truncate">{{ activePhoto.building_name }}</div></div>
+                                <div class="bg-slate-50 p-3 rounded-xl"><div class="text-[9px] font-black uppercase text-slate-400">Status</div><div class="font-black text-xs uppercase">{{ activePhoto.status }}</div></div>
+                            </div>
+                            <div class="flex gap-2"><button @click="updatePhotoStatus(activePhoto.id, 'approved')" class="flex-1 rounded-xl bg-emerald-600 py-3 text-sm font-black uppercase text-white shadow-lg active:scale-95 transition-all">Approve</button><button @click="updatePhotoStatus(activePhoto.id, 'rejected')" class="flex-1 rounded-xl bg-red-600 py-3 text-sm font-black uppercase text-white shadow-lg active:scale-95 transition-all">Reject</button></div>
+                        </div>
+                        <div v-else class="text-center py-20 text-slate-300 font-bold uppercase italic">Select a row to preview</div>
+                    </div>
+                </div>
+
+            </section>
+        </main>
+    </div>
+
+    <script type="text/babel">
+        const { createApp, ref, onMounted, computed, watch } = Vue;
+
+        createApp({
+            setup() {
+                const API_BASE = window.location.origin;
+                const view = ref('overview');
+                const navItems = ['overview', 'campaigns', 'analytics', 'review', 'sites', 'exceptions', 'delivery', 'network_map'];
+                const cycle = ref({ name: '', start: '', end: '' });
+                const stats = ref({});
+                const campaigns = ref([]);
+                const advertisers = ref([]);
+                const operators = ref([]);
+                const sites = ref([]);
+                const tasks = ref([]);
+                const photos = ref([]);
+                const activeCampaignId = ref(null);
+                const activePhoto = ref(null);
+                const previewImg = ref(null);
+                const notice = ref("");
+
+                const newCampaign = ref({ name: '', advertiser_id: '', start_date: '', end_date: '' });
+                const selectedSitesToAdd = ref([]);
+                const selectedTaskScreens = ref([]);
+                const assignment = ref({ operator_id: '', due_at: '' });
+                const analytics = ref({ progress: [], buildings: [], operators: [] });
+
+                // --- DATA FETCH ---
+                const bootstrap = async () => {
+                    fetch(`${API_BASE}/api/settings/cycle`).then(r => r.json()).then(d => cycle.value = d);
+                    fetch(`${API_BASE}/api/advertisers`).then(r => r.json()).then(d => advertisers.value = d);
+                    fetch(`${API_BASE}/api/operators`).then(r => r.json()).then(d => operators.value = d);
+                    fetch(`${API_BASE}/api/sites`).then(r => r.json()).then(d => sites.value = d);
+                    refreshManagement();
+                    refreshOperational();
+                };
+
+                const refreshManagement = async () => {
+                    fetch(`${API_BASE}/api/campaigns`).then(r => r.json()).then(d => {
+                        campaigns.value = d;
+                        if (!activeCampaignId.value && d.length > 0) activeCampaignId.value = d[0].id;
+                    });
+                };
+
+                const refreshOperational = async () => {
+                    fetch(`${API_BASE}/api/dashboard/stats`).then(r => r.json()).then(d => stats.value = d);
+                    fetch(`${API_BASE}/api/dashboard/photos`).then(r => r.json()).then(d => photos.value = d);
+                    fetch(`${API_BASE}/api/analytics/progress`).then(r => r.json()).then(d => analytics.value.progress = d);
+                };
+
+                const fetchTasks = async (id) => {
+                    fetch(`${API_BASE}/api/campaigns/${id}/tasks`).then(r => r.json()).then(d => tasks.value = d);
+                };
+
+                // --- LOGIC ---
+                const saveCycle = async () => {
+                    await fetch(`${API_BASE}/api/settings/cycle`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(cycle.value) });
+                    notice.value = "Settings saved.";
+                };
+
+                const createCampaign = async () => {
+                    await fetch(`${API_BASE}/api/campaigns`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(newCampaign.value) });
+                    notice.value = "Campaign created.";
+                    refreshManagement();
+                };
+
+                const addSitesToCampaign = async () => {
+                    if (!activeCampaignId.value) return;
+                    await fetch(`${API_BASE}/api/campaigns/${activeCampaignId.value}/generate-tasks`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ screen_ids: selectedSitesToAdd.value }) });
+                    selectedSitesToAdd.value = [];
+                    fetchTasks(activeCampaignId.value);
+                };
+
+                const assignSelectedTasks = async () => {
+                    await fetch(`${API_BASE}/api/assignments`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ campaign_id: activeCampaignId.value, screen_ids: selectedTaskScreens.value, ...assignment.value }) });
+                    selectedTaskScreens.value = [];
+                    fetchTasks(activeCampaignId.value);
+                };
+
+                const updatePhotoStatus = async (photoId, status) => {
+                    let note = "";
+                    if (status === 'rejected' || status === 'flagged') {
+                        note = window.prompt(`REASON FOR ${status.toUpperCase()}:`, "");
+                        if (note === null) return;
+                    }
+                    await fetch(`${API_BASE}/api/photos/update-status`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ photo_id: photoId, status, review_note: note }) });
+                    refreshOperational();
+                    if (activeCampaignId.value) fetchTasks(activeCampaignId.value);
+                };
+
+                const triggerZip = (campId, advId) => {
+                    fetch(`${API_BASE}/api/export/zip`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ campaign_id: campId, advertiser_id: advId }) })
+                    .then(r => r.blob()).then(b => {
+                        const url = window.URL.createObjectURL(b);
+                        const a = document.createElement('a'); a.href = url; a.download = `PoP_V2_${campId}.zip`; a.click();
+                    });
+                };
+
+                // --- HELPERS ---
+                const availableSites = computed(() => sites.value.filter(s => !tasks.value.some(t => t.screen_id === s.id)));
+                const getTaskStatusClass = (s) => {
+                    const map = { approved: 'bg-emerald-50 text-emerald-700 border-emerald-200', rejected: 'bg-red-50 text-red-700 border-red-200', under_review: 'bg-blue-50 text-blue-700 border-blue-200', not_started: 'bg-slate-50 text-slate-400 border-slate-200' };
+                    return map[s] || map.not_started;
+                };
+
+                onMounted(bootstrap);
+                watch(activeCampaignId, (id) => { if(id) fetchTasks(id); });
+
+                return {
+                    API_BASE, view, navItems, cycle, stats, campaigns, advertisers, operators, sites, tasks, photos, activeCampaignId, activePhoto, previewImg, notice,
+                    newCampaign, selectedSitesToAdd, selectedTaskScreens, assignment, analytics, availableSites,
+                    saveCycle, createCampaign, addSitesToCampaign, assignSelectedTasks, updatePhotoStatus, triggerZip, getTaskStatusClass
+                };
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>
